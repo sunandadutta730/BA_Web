@@ -24,7 +24,9 @@ export default function Cart({ items, onQuantityChange, onRemove, onContinueShop
           <section aria-label={`Cart items, ${itemCount} total`} className="space-y-3">
             {items.map((item) => (
               <article key={item.id} className="grid grid-cols-[58px_minmax(0,1fr)_auto] items-center gap-4 border border-[#e1ded6] bg-white p-4 sm:grid-cols-[70px_minmax(0,1fr)_auto_auto_20px] sm:gap-5">
-                <div className="aspect-square w-[58px] sm:w-[70px]" style={{ backgroundColor: item.color }} role="img" aria-label={`${item.name} image placeholder`} />
+                <div className="aspect-square w-[58px] sm:w-[70px] overflow-hidden" style={{ backgroundColor: item.color }} role="img" aria-label={`${item.name} image placeholder`}>
+                  {item.image_url && <img src={item.image_url} alt="" className="size-full object-cover" />}
+                </div>
                 <div className="min-w-0">
                   <h2 className="truncate text-sm font-semibold">{item.name}</h2>
                   <p className="mt-1 text-xs text-[#77746e]">{money.format(item.price)} each</p>

@@ -1,11 +1,13 @@
-import { useMemo, useState } from "react";
-import products from "./pages/product.jsx";
+import { useEffect, useMemo, useState } from "react";
+import sampleProducts from "./pages/product.jsx";
 import Profile from "./pages/profile.jsx";
 import Cart from "./pages/cart.jsx";
+import Checkout from "./pages/checkout.jsx";
+import ProductDetails from "./pages/productdetails.jsx";
 import Login from "./pages/login.jsx";
 import Footer from "./components/footer.jsx";
-
-const categories = ["All", "Desk", "Kitchen", "Light", "Textile"];
+import { supabase, supabaseConfigured } from "./services/supabase.js";
+import { deleteCartItem, fetchCart, fetchProducts, saveCartItem } from "./services/api.jsx";
 
 function Icon({ name, className = "" }) {
   const common = {
@@ -50,27 +52,31 @@ function Icon({ name, className = "" }) {
   return null;
 }
 
-function ProductCard({ product, onAdd }) {
+function ProductCard({ product, onAdd, onView }) {
   return (
     <article className="group min-w-0">
       <div
         className="relative aspect-square overflow-hidden"
         style={{ backgroundColor: product.color }}
       >
+        {product.image_url && (
+          <img src={product.image_url} alt={product.name} className="size-full object-cover" loading="lazy" />
+        )}
         <button
           type="button"
           onClick={() => onAdd(product)}
+          disabled={product.stock === 0}
           aria-label={`Add ${product.name} to cart`}
-          className="absolute bottom-2 right-2 grid size-8 place-items-center bg-[#191916] text-xl leading-none text-white transition hover:bg-[#5b584f] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-black"
+          className="absolute bottom-2 right-2 grid size-8 place-items-center bg-[#191916] text-xl leading-none text-white transition hover:bg-[#5b584f] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-black disabled:cursor-not-allowed disabled:bg-[#77746e]"
         >
-          +
+          {product.stock === 0 ? "×" : "+"}
         </button>
       </div>
       <p className="mt-2.5 text-[10px] uppercase tracking-[0.1em] text-[#77746e]">
         {product.category}
       </p>
       <h2 className="mt-0.5 text-sm font-semibold leading-5 text-[#191916]">
-        {product.name}
+        <button type="button" onClick={() => onView(product)} className="text-left hover:underline hover:underline-offset-2">{product.name}</button>
       </h2>
       <p className="text-xs leading-4 text-[#77746e]">{product.detail}</p>
       <p className="mt-1 text-sm font-semibold text-[#191916]">
@@ -81,12 +87,93 @@ function ProductCard({ product, onAdd }) {
 }
 
 export default function App() {
+  const [products, setProducts] = useState(sampleProducts);
   const [category, setCategory] = useState("All");
   const [query, setQuery] = useState("");
-  const [cartItems, setCartItems] = useState([]);
+  const [cartItems, setCartItems] = useState(() => {
+    try {
+      return JSON.parse(window.localStorage.getItem("fieldstore-cart") || "[]");
+    } catch {
+      return [];
+    }
+  });
   const [notice, setNotice] = useState("");
   const [currentPage, setCurrentPage] = useState("shop");
+  const [authUser, setAuthUser] = useState(null);
+  const [dataError, setDataError] = useState("");
+  const [selectedProduct, setSelectedProduct] = useState(null);
   const cartCount = cartItems.reduce((count, item) => count + item.quantity, 0);
+
+  useEffect(() => {
+    if (!supabase) return undefined;
+    let mounted = true;
+    supabase.auth.getSession().then(({ data }) => {
+      if (mounted) setAuthUser(data.session?.user ?? null);
+    });
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      setAuthUser(session?.user ?? null);
+      if (event === "SIGNED_IN") setCurrentPage("shop");
+      if (event === "SIGNED_OUT") {
+        setCartItems([]);
+        window.localStorage.removeItem("fieldstore-cart");
+      }
+    });
+    return () => {
+      mounted = false;
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!supabaseConfigured || !supabase) return undefined;
+    let mounted = true;
+    fetchProducts()
+      .then((rows) => {
+        if (mounted) {
+          setProducts(rows);
+          setDataError("");
+        }
+      })
+      .catch((error) => {
+        if (mounted) setDataError("Could not load products from Supabase: " + error.message);
+      });
+    return () => { mounted = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!authUser || !supabase) return undefined;
+    let mounted = true;
+    fetchCart(authUser.id)
+      .then(async (savedItems) => {
+        if (!mounted) return;
+        const merged = new Map(savedItems.map((item) => [item.id, item]));
+        for (const guestItem of cartItems) {
+          const existing = merged.get(guestItem.id);
+          merged.set(guestItem.id, {
+            ...guestItem,
+            ...(existing ?? {}),
+            quantity: (existing?.quantity ?? 0) + guestItem.quantity,
+          });
+        }
+        const mergedItems = [...merged.values()];
+        await Promise.all(mergedItems.map((item) => saveCartItem(authUser.id, item.id, item.quantity)));
+        if (mounted) {
+          setCartItems(mergedItems);
+          window.localStorage.removeItem("fieldstore-cart");
+        }
+      })
+      .catch((error) => { if (mounted) showNotice("Could not load saved cart: " + error.message); });
+    return () => { mounted = false; };
+  }, [authUser]);
+
+  useEffect(() => {
+    if (!authUser) window.localStorage.setItem("fieldstore-cart", JSON.stringify(cartItems));
+  }, [authUser, cartItems]);
+
+  const categories = useMemo(
+    () => ["All", ...new Set(products.map((product) => product.category).filter(Boolean))],
+    [products],
+  );
 
   const visibleProducts = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();
@@ -108,6 +195,7 @@ export default function App() {
   }
 
   function addToCart(product) {
+    const newQuantity = (cartItems.find((item) => item.id === product.id)?.quantity ?? 0) + 1;
     setCartItems((items) => {
       const existingItem = items.find((item) => item.id === product.id);
       if (existingItem) {
@@ -119,25 +207,49 @@ export default function App() {
       }
       return [...items, { ...product, quantity: 1 }];
     });
-    showNotice(`${product.name} added to your bag`);
+    showNotice(product.name + " added to your bag");
+    if (authUser && supabase) {
+      saveCartItem(authUser.id, product.id, newQuantity).catch((error) => {
+        showNotice("Could not save cart: " + error.message);
+      });
+    }
   }
 
   function changeQuantity(productId, quantity) {
+    const nextQuantity = Math.max(1, quantity);
     setCartItems((items) =>
       items.map((item) =>
         item.id === productId
-          ? { ...item, quantity: Math.max(1, quantity) }
+          ? { ...item, quantity: nextQuantity }
           : item,
       ),
     );
+    if (authUser && supabase) {
+      saveCartItem(authUser.id, productId, nextQuantity).catch((error) => {
+        showNotice("Could not update cart: " + error.message);
+      });
+    }
   }
 
   function removeFromCart(productId) {
     setCartItems((items) => items.filter((item) => item.id !== productId));
+    if (authUser && supabase) {
+      deleteCartItem(authUser.id, productId).catch((error) => {
+        showNotice("Could not remove item: " + error.message);
+      });
+    }
+  }
+
+  async function signOut() {
+    if (supabase && authUser) {
+      const { error } = await supabase.auth.signOut();
+      if (error) showNotice(error.message);
+    }
+    setCurrentPage("login");
   }
 
   if (currentPage === "login") {
-    return <Login onHome={() => setCurrentPage("shop")} />;
+    return <Login onHome={() => setCurrentPage("shop")} onSignedIn={() => setCurrentPage("shop")} />;
   }
 
   return (
@@ -199,16 +311,16 @@ export default function App() {
             </button>
             <button
               type="button"
-              onClick={() => setCurrentPage("profile")}
-              aria-label="Open profile"
+              onClick={() => setCurrentPage(authUser ? "profile" : "login")}
+              aria-label={authUser ? "Open profile" : "Sign in"}
               className="grid size-[36px] place-items-center border border-[#e1ded6] hover:bg-white"
             >
               <Icon name="user" className="size-[17px]" />
             </button>
             <button
               type="button"
-              onClick={() => setCurrentPage("login")}
-              aria-label="Sign in or sign out"
+              onClick={signOut}
+              aria-label={authUser ? "Sign out" : "Open sign in"}
               className="grid size-[36px] place-items-center border border-[#e1ded6] hover:bg-white"
             >
               <Icon name="logout" className="size-[17px]" />
@@ -218,14 +330,37 @@ export default function App() {
       </header>
 
       {currentPage === "profile" ? (
-        <Profile />
+        <Profile user={authUser} onSignIn={() => setCurrentPage("login")} />
+      ) : currentPage === "product" && selectedProduct ? (
+        <ProductDetails
+          product={products.find((item) => item.id === selectedProduct.id) ?? selectedProduct}
+          onBack={() => setCurrentPage("shop")}
+          onAdd={addToCart}
+        />
+      ) : currentPage === "checkout" ? (
+        <Checkout
+          user={authUser}
+          onBack={() => setCurrentPage("cart")}
+          onOrderPlaced={(orderId) => {
+            setCartItems([]);
+            setCurrentPage("profile");
+            showNotice("Order " + orderId.slice(-6).toUpperCase() + " placed. Payment is pending.");
+          }}
+        />
       ) : currentPage === "cart" ? (
         <Cart
           items={cartItems}
           onQuantityChange={changeQuantity}
           onRemove={removeFromCart}
           onContinueShopping={() => setCurrentPage("shop")}
-          onCheckout={() => showNotice("Checkout will be available soon")}
+          onCheckout={() => {
+            if (!authUser) {
+              setCurrentPage("login");
+              showNotice("Sign in to continue to checkout");
+            } else {
+              setCurrentPage("checkout");
+            }
+          }}
         />
       ) : (
         <main
@@ -268,6 +403,7 @@ export default function App() {
                   key={product.id}
                   product={product}
                   onAdd={addToCart}
+                  onView={(item) => { setSelectedProduct(item); setCurrentPage("product"); }}
                 />
               ))}
             </div>
@@ -277,6 +413,12 @@ export default function App() {
             </div>
           )}
         </main>
+      )}
+
+      {dataError && (
+        <p role="alert" className="mx-auto mt-4 max-w-[1000px] border border-[#e6c7c3] bg-[#fff8f7] px-4 py-3 text-xs text-[#9c2f26]">
+          {dataError}
+        </p>
       )}
 
       <Footer

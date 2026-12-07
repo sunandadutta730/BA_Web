@@ -1,4 +1,4 @@
-const footerLinks = ["All", "Desk", "Kitchen", "Light", "Textile"];
+const footerLinks = ["All", "Indoor", "Succulent"];
 
 export default function Footer({ onCategorySelect }) {
   return (
@@ -20,7 +20,7 @@ export default function Footer({ onCategorySelect }) {
             {footerLinks.map((link) => (
               <li key={link}>
                 <button type="button" onClick={() => onCategorySelect(link)} className="text-xs text-[#34332f] transition hover:text-[#888174]">
-                  {link === "All" ? "Shop all" : link === "Light" ? "Lighting" : link === "Textile" ? "Textiles" : link}
+                  {link === "All" ? "Shop all" : link === "Succulent" ? "Succulents" : link}
                 </button>
               </li>
             ))}

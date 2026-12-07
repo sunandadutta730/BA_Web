@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { supabase, supabaseConfigured } from "../services/supabase.js";
 
 function Brand({ onHome }) {
   return (
@@ -21,23 +22,58 @@ function GoogleMark() {
   return <span aria-hidden="true" className="font-bold text-[#4285f4]">G</span>;
 }
 
-export default function Login({ onHome }) {
+export default function Login({ onHome, onSignedIn }) {
   const [isCreatingAccount, setIsCreatingAccount] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [message, setMessage] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
-  function submitForm(event) {
+  async function submitForm(event) {
     event.preventDefault();
-    setMessage(isCreatingAccount
-      ? "Account creation is not connected yet. Connect this form to the project’s auth API to register."
-      : "Sign-in is not connected yet. Connect this form to the project’s auth API to authenticate.");
+    setMessage("");
+    if (!supabaseConfigured || !supabase) {
+      setMessage("Supabase is not configured. Add the URL and publishable key to .env.local.");
+      return;
+    }
+    setIsSubmitting(true);
+    try {
+      if (isCreatingAccount) {
+        const { data, error } = await supabase.auth.signUp({
+          email,
+          password,
+          options: { data: { full_name: name.trim() } },
+        });
+        if (error) throw error;
+        if (data.session) {
+          onSignedIn?.(data.user);
+        } else {
+          setMessage("Check your email to confirm your account, then sign in.");
+        }
+      } else {
+        const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+        if (error) throw error;
+        onSignedIn?.(data.user);
+      }
+    } catch (error) {
+      setMessage(error.message || "Authentication failed. Please try again.");
+    } finally {
+      setIsSubmitting(false);
+    }
   }
 
-  function continueWithGoogle() {
-    setMessage("Google sign-in needs OAuth credentials from the project backend.");
+  async function continueWithGoogle() {
+    if (!supabaseConfigured || !supabase) {
+      setMessage("Supabase is not configured. Add the URL and publishable key to .env.local.");
+      return;
+    }
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: "google",
+      options: { redirectTo: window.location.origin },
+    });
+    if (error) setMessage(error.message);
   }
 
   function switchMode() {
@@ -51,7 +87,7 @@ export default function Login({ onHome }) {
         <Brand onHome={onHome} />
         <div className="my-12 max-w-[470px] md:my-0">
           <h1 className="text-[32px] font-medium leading-[1.2] tracking-[-0.025em] sm:text-[40px]">Everyday objects,<br className="hidden sm:block" /> made to be used for a long time.</h1>
-          <p className="mt-5 max-w-[390px] text-sm leading-6 text-[#d2cec4]">Desk, kitchen, and light — a small catalog of things worth keeping.</p>
+          <p className="mt-5 max-w-[390px] text-sm leading-6 text-[#d2cec4]">Indoor plants and succulents — a small nursery catalog worth growing.</p>
         </div>
         <div className="flex flex-wrap gap-x-8 gap-y-2 text-xs text-[#c9c4b8]">
           <span>Free returns, 30 days</span>
@@ -101,8 +137,8 @@ export default function Login({ onHome }) {
 
             {message && <p role="status" aria-live="polite" className="border border-[#e1ded6] bg-white px-3 py-2.5 text-xs leading-5 text-[#625f58]">{message}</p>}
 
-            <button type="submit" className="flex min-h-[50px] w-full items-center justify-center gap-2 bg-[#191916] px-4 text-sm font-medium text-white transition hover:bg-[#383831]">
-              {isCreatingAccount ? "Create account" : "Sign in"}<span aria-hidden="true">→</span>
+            <button type="submit" disabled={isSubmitting} className="flex min-h-[50px] w-full items-center justify-center gap-2 bg-[#191916] px-4 text-sm font-medium text-white transition hover:bg-[#383831] disabled:cursor-wait disabled:opacity-70">
+              {isSubmitting ? "Please wait…" : isCreatingAccount ? "Create account" : "Sign in"}<span aria-hidden="true">→</span>
             </button>
           </form>
 
